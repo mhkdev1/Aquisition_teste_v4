@@ -1,0 +1,6 @@
+model,best_val_acc,train_time_s,ckpt,curves_png,cm_png
+CNN2D,0.7126678957071372,581.7056350708008,/content/drive/MyDrive/EEGMNE_out_TCC/models/cnn2d_both.pt,/content/drive/MyDrive/EEGMNE_out_TCC/figs/cnn2d_both_curves.png,/content/drive/MyDrive/EEGMNE_out_TCC/figs/cnn2d_both_cm.png
+ShallowFBCSP,0.7108243350013168,965.5415630340576,/content/drive/MyDrive/EEGMNE_out_TCC/models/shallowfbcsp_both.pt,/content/drive/MyDrive/EEGMNE_out_TCC/figs/shallowfbcsp_both_curves.png,/content/drive/MyDrive/EEGMNE_out_TCC/figs/shallowfbcsp_both_cm.png
+DeepConvNet,0.6865946800105346,1152.1091890335083,/content/drive/MyDrive/EEGMNE_out_TCC/models/deepconvnet_both.pt,/content/drive/MyDrive/EEGMNE_out_TCC/figs/deepconvnet_both_curves.png,/content/drive/MyDrive/EEGMNE_out_TCC/figs/deepconvnet_both_cm.png
+EEGNet,0.6718461943639715,492.10146474838257,/content/drive/MyDrive/EEGMNE_out_TCC/models/eegnet_both.pt,/content/drive/MyDrive/EEGMNE_out_TCC/figs/eegnet_both_curves.png,/content/drive/MyDrive/EEGMNE_out_TCC/figs/eegnet_both_cm.png
+CNN1D,0.5138267052936529,3119.9817221164703,/content/drive/MyDrive/EEGMNE_out_TCC/models/cnn1d_both.pt,/content/drive/MyDrive/EEGMNE_out_TCC/figs/cnn1d_both_curves.png,/content/drive/MyDrive/EEGMNE_out_TCC/figs/cnn1d_both_cm.png

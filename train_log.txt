@@ -1,0 +1,38 @@
+================================================================
+EDF: 120 arquivos (20 sujeitos x 6 runs)
+  ...20/120 EDFs processados
+  ...40/120 EDFs processados
+  ...60/120 EDFs processados
+  ...80/120 EDFs processados
+  ...100/120 EDFs processados
+  ...120/120 EDFs processados
+CSV capturados incluídos: 31
+Dataset: 3511 amostras | por classe {'rest': 1691, 'left': 919, 'right': 901} | T=641
+CSV oversample x8: +182 amostras de treino
+Iniciando a partir do cnn2d_both.pt (fine-tuning combinado)
+Treinando 20 épocas (CPU) | treino=2991 val=702
+----------------------------------------------------------------
+  época  1/20 | loss 0.7894 | val_acc 73.9%
+  época  2/20 | loss 0.6952 | val_acc 74.9%
+  época  3/20 | loss 0.6778 | val_acc 74.6%
+  época  4/20 | loss 0.6490 | val_acc 74.4%
+  época  5/20 | loss 0.6329 | val_acc 73.6%
+  época  6/20 | loss 0.6088 | val_acc 72.2%
+  época  7/20 | loss 0.5874 | val_acc 72.8%
+  época  8/20 | loss 0.5823 | val_acc 73.4%
+  época  9/20 | loss 0.5709 | val_acc 74.6%
+  época 10/20 | loss 0.5292 | val_acc 75.8%
+  época 11/20 | loss 0.5481 | val_acc 70.4%
+  época 12/20 | loss 0.5349 | val_acc 75.8%
+  época 13/20 | loss 0.5078 | val_acc 73.6%
+  época 14/20 | loss 0.5086 | val_acc 70.9%
+  época 15/20 | loss 0.5040 | val_acc 73.8%
+  época 16/20 | loss 0.4960 | val_acc 74.4%
+  época 17/20 | loss 0.4748 | val_acc 74.9%
+  época 18/20 | loss 0.4793 | val_acc 74.6%
+  época 19/20 | loss 0.4680 | val_acc 74.8%
+  época 20/20 | loss 0.4432 | val_acc 73.1%
+----------------------------------------------------------------
+Melhor val_acc: 75.8% | modelo salvo em: EEGMNE_out_TCC/models/cnn2d_trained.pt
+Para classificar com ele, em config.py defina:
+  MODEL_FILES = {"CNN2D": "cnn2d_trained.pt"}

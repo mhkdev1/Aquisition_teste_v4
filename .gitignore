@@ -1,0 +1,14 @@
+# Ignore the TCC notebook so it is not uploaded
+TCC_c3c4cz (1).ipynb
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+\n# Ignore large EEG data output file\nEEGMNE_out_TCC/pt/eegbci_left_right_rest_both.dat
+\n# Ignore all .dat files\n*.dat
+
+# Cache do EDF do treino (binario grande, regeneravel)
+reports/.edf_cache_*.npz

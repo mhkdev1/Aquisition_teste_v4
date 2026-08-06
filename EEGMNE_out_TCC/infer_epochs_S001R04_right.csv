@@ -1,0 +1,8 @@
+epoch_idx,y_true,y_true_name,y_pred,y_pred_name,p_rest,p_left,p_right
+0,2,right,2,right,0.336908,0.323562,0.339529
+1,2,right,2,right,0.337008,0.323532,0.339460
+2,2,right,2,right,0.336893,0.323411,0.339695
+3,2,right,2,right,0.336925,0.323576,0.339499
+4,2,right,2,right,0.336742,0.323493,0.339765
+5,2,right,2,right,0.336610,0.323890,0.339500
+6,2,right,2,right,0.336546,0.324069,0.339386

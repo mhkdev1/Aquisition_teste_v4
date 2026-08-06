@@ -1,0 +1,302 @@
+================================================================================
+PIPELINE — BCI Motor Imagery (OpenBCI Cyton + CNN2D do TCC)
+================================================================================
+Descrição de cada arquivo, cada função e o fluxo end-to-end do projeto.
+
+O projeto tem UMA ideia central que amarra tudo:
+    O pré-processamento do TCC é o MANDANTE e é IDÊNTICO para os dois mundos:
+      - EDF antigos (dataset EEGBCI/PhysioNet, EEGMNE/)
+      - CSV capturados ao vivo pela OpenBCI Cyton (recordings/)
+    Cadeia: notch 60 Hz -> bandpass 0.5-35 Hz (FIR) -> referência média (CAR)
+            -> resample 128 Hz -> janela 5 s (641 amostras) -> detrend linear
+            -> z-score por canal.
+    Só assim a mesma IA classifica/treina com as duas fontes.
+
+
+================================================================================
+0) VISÃO GERAL DO FLUXO
+================================================================================
+
+   [OpenBCI Cyton]                    [EEGBCI / PhysioNet]
+   capacete + dongle                  arquivos .edf em EEGMNE/
+         |                                     |
+         v                                     |
+  bci.py capture                               |
+  grava janelas de 4 s @250 Hz                 |
+  em recordings/*.csv                          |
+         |                                     |
+         |  (mesma cadeia de pré-processamento nos dois lados)
+         v                                     v
+  load_window_csv()                    load_epochs_edf()
+  250->128 Hz, 641 amostras            já em 128 Hz, 641 amostras
+         |                                     |
+         +------------------+------------------+
+                            v
+                    zscore_per_channel()
+                            |
+             +--------------+---------------+
+             v                              v
+      bci.py classify                bci.py train
+      (inferir)                      (retreinar do checkpoint
+      predict() -> classe            cnn2d_both.pt + seus CSVs)
+             |                              |
+             v                              v
+      probs + acurácia               cnn2d_trained.pt
+
+   servo.py: usa a MESMA IA para inferir 1 época de um EDF e acionar
+             um servo (ESP32) via serial (L/R/C). Demonstração física.
+
+
+================================================================================
+1) config.py  —  TODOS os parâmetros (nada de valor mágico solto nos scripts)
+================================================================================
+Seção 1  HARDWARE .......... SERIAL_PORT (dongle Cyton), BOARD_ID, SAMPLING_RATE
+                             (250 Hz fixo no dongle USB), CYTON_SAMPLE_RATE_CMDS.
+Seção 2  CANAIS ............ CHANNEL_MAP: nome -> índice do canal EEG do BrainFlow
+                             (C3=0, C4=1, Cz=2 => canais físicos 1,2,3 da Cyton).
+Seção 3  TEMPOS ............ WINDOW_SECONDS(4), BASELINE_SECONDS(4), CUE_SECONDS,
+                             INTER_TRIAL_SECONDS, STABILIZE_SECONDS.
+Seção 4  CLASSES ........... CLASSES (right_hand/left_hand/rest): code, cue, image,
+                             arrow. REPETITIONS_PER_CLASS, NUM_RUNS, RANDOM_SEED.
+Seção 5  PRÉ-PROC CAPTURA .. DETREND_OPERATION (obrigatório) + notch/bandpass
+                             OPCIONAIS aplicados ao que é SALVO (ambos False hoje;
+                             a cadeia "de verdade" é aplicada na hora de ler).
+Seção 6  IMAGENS/UI ........ USE_IMAGES, IMAGES_DIR, FULLSCREEN, WINDOW_NAME,
+                             BASELINE_IMAGE, FIXATION_IMAGE.
+Seção 7  SAÍDA ............. SUBJECT_ID, RUN_ID, OUTPUT_DIR (recordings/).
+Seção 8  IA/CLASSIFICAÇÃO .. MODELS_DIR, MODEL_NAME, MODEL_FILES (cnn2d_both.pt).
+                             A CADEIA MANDANTE: AI_CHANNELS[C3,C4,Cz], AI_FS=128,
+                             AI_NOTCH=60, AI_BANDPASS=(0.5,35), AI_TMIN/TMAX
+                             (-1..4 s => 641 amostras), AI_LABELS {0:rest,1:left,
+                             2:right}, CODE_TO_AI (RE/LH/RH/BEO -> rótulo),
+                             CSV_FILTER_PAD_SECONDS (reflect-pad das janelas curtas),
+                             EDF_DIR, EDF_SUBJECTS, EDF_RUNS (teste de classificação).
+Seção 9  TREINO ............ TRAIN_SUBJECTS/RUNS (EDF do EEGBCI no treino),
+                             TRAIN_INCLUDE_CSV (inclui seus recordings),
+                             TRAIN_FROM_CHECKPOINT (continua do cnn2d_both.pt),
+                             TRAIN_EPOCHS/BATCH/LR/VAL_SPLIT/CLASS_WEIGHTS/SEED,
+                             TRAIN_OUT (cnn2d_trained.pt — NÃO sobrescreve o do TCC),
+                             augmentation (AUG_*), TRAIN_CSV_OVERSAMPLE.
+Seção 10 SERVO/SERIAL ...... SERVO_PORT (ESP32), SERVO_BAUDRATE, SERVO_MIN_PROB,
+                             SERVO_HOLD_MS, SERVO_CENTER_AFTER. Usado só por servo.py.
+
+
+================================================================================
+2) bci.py  —  arquivo principal (captura, imagens, treino, classificação)
+================================================================================
+CLI (subcomandos):
+    python bci.py capture      -> grava janelas de 4 s da Cyton
+    python bci.py images       -> (re)gera as imagens-dica
+    python bci.py train        -> retreina a CNN2D (EDF + seus CSVs)
+    python bci.py classify     -> classifica os CSV de recordings/
+    python bci.py classify --edf            -> classifica os EDF antigos
+    python bci.py classify <arquivo|pasta>  -> alvos específicos
+
+-- MODELO ----------------------------------------------------------------------
+StandardCNN2D(n_chans, n_classes, input_window_samples)
+    Arquitetura da IA do TCC. 3 blocos Conv2d (temporal 1x15 -> espacial Cx1 ->
+    temporal 1x15) com BatchNorm/ReLU e um MaxPool 1x4, seguidos de pooling
+    adaptativo + Dropout(0.5) + Linear para n_classes. forward() só encadeia.
+
+-- PRÉ-PROCESSAMENTO DA IA (a cadeia MANDANTE, compartilhada) -------------------
+_clamp_annotations(raw)      Remove anotações fora do intervalo de tempo do sinal
+                             (mesma limpeza do notebook).
+_filter_chain(raw)           O CORAÇÃO compartilhado: notch 60 -> bandpass 0.5-35
+                             FIR (firwin) -> referência média (CAR) -> resample p/
+                             AI_FS (128 Hz) se necessário.
+compute_norm(X)/apply_norm(X,mu,sd)  Calculam e aplicam o z-score por canal. O
+                             treino calcula mu/sd SÓ no conjunto de treino e os SALVA
+                             no checkpoint; a inferência aplica a MESMA mu/sd (via
+                             normalize()) -> treino e inferência na mesma escala.
+zscore_per_channel(X)        Fallback: z-score com a estatística do próprio lote (só
+                             para checkpoints antigos que não guardaram mu/sd).
+fit_length(x, target)        Ajusta uma janela (C,L) para (C,target)=641 mantendo
+                             o FIM (a tarefa) e completando o início (reflect/edge).
+load_epochs_edf(edf_path)    EDF -> (X(n,C,641), y). Padroniza nomes EEGBCI, escolhe
+                             C3/C4/Cz, roda _filter_chain, corta épocas pelas
+                             anotações T0/T1/T2 (rest/left/right), detrend por época.
+load_window_csv(path, T)     CSV capturado @250 Hz -> (C,641). Aplica reflect-pad
+                             (CSV_FILTER_PAD_SECONDS) p/ o FIR não distorcer a borda,
+                             roda a MESMA _filter_chain (inclui 250->128 Hz), recorta
+                             o pad, detrend linear e fit_length. => idêntico ao EDF.
+
+-- CLASSIFICAÇÃO ---------------------------------------------------------------
+load_model(name)             Carrega o checkpoint .pt (MODELS_DIR/MODEL_FILES),
+                             reconstrói a CNN2D, .eval() e anexa model.norm=(mu,sd)
+                             salvos no treino. Retorna (model, T).
+normalize(model, X)          Normaliza X com a mu/sd salva no checkpoint; sem elas
+                             (modelo antigo) cai no zscore_per_channel do lote.
+predict(model, X)            X já normalizado -> softmax -> (pred(n,), prob(n,K)).
+_find_edfs(paths)            Descobre EDF: por padrão via EDF_SUBJECTS/EDF_RUNS,
+                             ou expande curingas/caminhos passados.
+_find_csvs(paths)            Descobre CSV em recordings/ (recursivo), ignorando os
+                             *_labels.csv.
+_code_from_name(fname)       Extrai o código da classe do nome do arquivo
+                             (RH/LH/RE/BEO) para saber o rótulo verdadeiro.
+cmd_classify(args)           Orquestra: escolhe caminho EDF ou CSV, roda a cadeia,
+                             normaliza, prediz, imprime probabilidades por janela,
+                             acurácia e (no EDF) a matriz de confusão.
+fit_batch(X, T)              Aplica fit_length a um lote inteiro (n,C,L)->(n,C,T).
+_print_confusion(y, pred, labels)  Imprime a matriz de confusão real x predito.
+
+-- TREINO (combinado: EDF do EEGBCI + seus CSVs) -------------------------------
+_stratified_split(y, val_frac, seed)  Índices treino/val balanceados por classe.
+_build_dataset(T)            Junta épocas EDF (TRAIN_SUBJECTS/RUNS) + janelas CSV
+                             (se TRAIN_INCLUDE_CSV) em (X, y, origin, T). origin
+                             marca 0=EDF, 1=CSV (para oversample). Normaliza no fim.
+_augment(x)                  Augmentation on-the-fly de UMA janela em z-score (só no
+                             treino): escala de amplitude, deslocamento temporal e
+                             ruído gaussiano, cada um com prob. AUG_PROB.
+cmd_train(_args)             Loop de treino na CPU. Se TRAIN_FROM_CHECKPOINT, carrega
+                             o cnn2d_both.pt e faz FINE-TUNING; senão treina do zero.
+                             Oversample opcional das janelas CSV (minoria), pesos de
+                             classe, Adam, guarda o melhor val_acc e salva em
+                             TRAIN_OUT (cnn2d_trained.pt).
+
+-- IMAGENS-DICA ----------------------------------------------------------------
+cmd_images(_args)            Gera os PNG de dica em IMAGES_DIR (seta direita/esquerda,
+                             texto de descanso, baseline e cruz de fixação) via cv2.
+
+-- CAPTURA (Cyton + BrainFlow) -------------------------------------------------
+class Display                Janela cv2 em tela cheia com as imagens-dica. Sem cv2 ou
+                             USE_IMAGES=False vira no-op (só texto no terminal).
+    _placeholder/_frame      Desenham seta/cruz caso o PNG não exista.
+    show/pump/close          Exibe frame, lê tecla (ESC=27), fecha a janela.
+sleep_pump(display, secs)    Espera N segundos processando ESC (aborta a sessão).
+cue_with_image(display, image, title, secs, arrow)
+                             Mostra a dica + contagem regressiva e sinaliza GRAVANDO.
+preprocess_capture(signal, sr)
+                             O que é aplicado ao sinal ANTES de SALVAR: detrend
+                             linear (obrigatório) + notch/bandpass OPCIONAIS
+                             (desligados hoje). A cadeia da IA é aplicada só na
+                             leitura, então o CSV guarda o sinal "cru + detrend".
+build_trial_sequence()       Lista de trials (REPETITIONS_PER_CLASS por classe)
+                             embaralhada aleatoriamente.
+configure_sampling_rate(board, BoardShim)
+                             Ajusta a taxa da Cyton (efetivo só com WiFi Shield;
+                             no dongle USB fica 250 Hz).
+record_window(board, n, display, poll)
+                             Acumula amostras do stream até ter n; devolve (canais,n).
+save_window(path, processed, n, code, ts)
+                             Grava o CSV da janela: sample_index, timestamp, label e
+                             uma coluna <canal>_uV por canal do CHANNEL_MAP.
+cmd_capture(_args)           Orquestra a sessão: prepara a placa, estabiliza o stream,
+                             grava o baseline (BEO), roda os trials (dica -> grava ->
+                             salva -> pausa), escreve o *_labels.csv e encerra a placa.
+
+-- CLI -------------------------------------------------------------------------
+main()                       argparse: monta os subcomandos e chama a função certa.
+
+
+================================================================================
+3) servo.py  —  inferência de 1 época + acionamento do servo (ESP32) por serial
+================================================================================
+    python servo.py     (menu interativo)
+Reusa do bci.py: load_model, load_epochs_edf, zscore_per_channel, predict,
+fit_batch. Só o serial/servo é próprio daqui.
+
+build_index()                {sujeito: {run: caminho}} de todos os EDF em EDF_DIR
+                             (para navegar no menu).
+choose_port()                Usa SERVO_PORT ou lista as portas e pergunta qual.
+open_serial(port)            Abre a porta, pulsa DTR/RTS (reinicia o ESP32) e espera
+                             o boot.
+read_lines(ser, dur)         Lê linhas de resposta do ESP32 por 'dur' segundos.
+detect_eol(ser)              Descobre o terminador que o ESP32 responde (READY/PONG):
+                             testa CRLF/LF/CR/NONE. Calibração de hardware.
+send(ser, token, eol)        Envia o token (L/R/C) + terminador e confere o ACK.
+token_for(prob)              prob [rest,left,right] -> token do servo. Abaixo de
+                             SERVO_MIN_PROB centraliza (C/rest).
+log_row(...)                 Anexa cada decisão em recordings/servo_log.csv.
+classify_and_drive(...)      Fluxo do menu: escolhe sujeito/run/classe/índice, carrega
+                             as épocas, normaliza, prediz UMA época, decide o token,
+                             aciona o servo (hold + centralizar opcional) e loga.
+serial_test(ser, eol)        Envia L/R/C manualmente para testar o servo.
+main()                       Menu enxuto: [1] classificar+acionar, [2] testar serial,
+                             [3] listar sujeitos/runs, [4] sair.
+
+
+================================================================================
+4) plot_channels.py  —  visualização dos canais de um CSV gravado
+================================================================================
+    python plot_channels.py [arquivo.csv]   (sem arg = CSV mais recente)
+_latest_csv()                CSV mais recente em recordings/ (ignora *_labels.csv).
+load_channels(csv_path)      Lê só as colunas de canal (terminadas em _uV) e devolve
+                             (eixo x, {canal: valores}).
+plot_channels(csv, out)      Plota os canais e salva um PNG ao lado do CSV.
+
+
+================================================================================
+5) test_servo.py  —  self-check da lógica pura de servo.py
+================================================================================
+    python test_servo.py     (imprime "ok" se passar)
+test_token_for()             Confere a decisão token_for (acima/abaixo do limiar).
+test_edf_re()                Confere o parse do nome do EDF (SxxxRyy.edf).
+
+
+================================================================================
+6) FLUXOS PASSO A PASSO
+================================================================================
+
+    Atalhos: cada etapa também tem um arquivo dedicado que só chama o bci.py:
+        python capturar.py    ==  python bci.py capture
+        python inferir.py     ==  python bci.py classify   (aceita --edf e caminhos)
+        python retreinar.py   ==  python bci.py train
+    São independentes: dá para capturar sem nunca treinar.
+
+6.1 CAPTURA (OpenBCI Cyton em tempo real)   ->  python bci.py capture  (ou python capturar.py)
+    1. Ajuste config.py: SERIAL_PORT (COMx do dongle), CHANNEL_MAP, SUBJECT_ID,
+       REPETITIONS_PER_CLASS, NUM_RUNS.
+    2. cmd_capture prepara a placa, configura a taxa e estabiliza o stream.
+    3. Grava o baseline (BEO) e, para cada trial embaralhado: mostra a dica
+       (cue_with_image), grava a janela (record_window), aplica preprocess_capture
+       (detrend) e salva o CSV (save_window). Registra tudo no *_labels.csv.
+    4. Saída: recordings/S001_R1/S001R1_<CODE>_<nnn>.csv (+ BEO + labels).
+
+6.2 CLASSIFICAR os dados capturados          ->  python bci.py classify  (ou python inferir.py)
+    1. load_model carrega cnn2d_both.pt.
+    2. _find_csvs acha os CSV de recordings/.
+    3. Para cada CSV: load_window_csv aplica a cadeia MANDANTE (reflect-pad, notch,
+       bandpass, CAR, 250->128 Hz, detrend, 641 amostras) -> zscore_per_channel
+       -> predict.
+    4. Imprime a classe, as probabilidades e (usando o código do nome) a acurácia.
+    (Para os EDF antigos: python bci.py classify --edf)
+
+6.3 RETREINAR a partir do checkpoint         ->  python bci.py train  (ou python retreinar.py)
+    Pré-requisito no config.py (já configurado):
+        TRAIN_FROM_CHECKPOINT = True   (recarrega o cnn2d_both.pt e continua)
+        TRAIN_INCLUDE_CSV     = True   (inclui suas janelas de recordings/)
+    1. cmd_train carrega o input_window_samples do checkpoint.
+    2. _build_dataset junta as épocas EDF (TRAIN_SUBJECTS/RUNS) + suas janelas CSV,
+       aplicando a MESMA cadeia nos dois, e normaliza (zscore).
+    3. Carrega os pesos do cnn2d_both.pt (fine-tuning) e treina TRAIN_EPOCHS na CPU,
+       com split estratificado, pesos de classe e augmentation.
+    4. Salva o MELHOR modelo (val_acc) em TRAIN_OUT = cnn2d_trained.pt
+       (NÃO sobrescreve o cnn2d_both.pt do TCC).
+    5. Para usar o novo modelo, em config.py:
+           MODEL_FILES = {"CNN2D": "cnn2d_trained.pt"}
+
+
+================================================================================
+7) POR QUE FUNCIONA: pré-processamento idêntico nos dois mundos
+================================================================================
+    - _filter_chain() é chamado tanto em load_epochs_edf() quanto em
+      load_window_csv(). Mesmo notch, mesmo bandpass FIR, mesma CAR, mesmo 128 Hz.
+    - A única diferença é a entrada: EDF já vem próximo de 128 Hz e é cortado em
+      épocas pelas anotações; o CSV vem a 250 Hz, ganha reflect-pad para o FIR não
+      estragar a borda da janela curta, é reamostrado 250->128 e ajustado a 641
+      amostras com fit_length.
+    - Resultado: a mesma IA (mesmos pesos) enxerga EDF e OpenBCI do mesmo jeito, o
+      que permite classificar e retreinar (fine-tuning) misturando as duas fontes.
+
+
+================================================================================
+8) KNOBS PARA AJUSTAR (calibração)
+================================================================================
+    - TRAIN_CSV_OVERSAMPLE: suas janelas OpenBCI são MINORIA (poucos CSV) frente às
+      ~1800 épocas EDF. Suba (ex.: 5-10) para o fine-tuning "puxar" o modelo para os
+      seus dados; com augmentation cada cópia fica diferente.
+    - TRAIN_SUBJECTS / TRAIN_EPOCHS: mais sujeitos e épocas = melhor, mas na CPU
+      fica lento. Comece pequeno.
+    - SERVO_MIN_PROB: limiar de confiança para acionar o servo (senão centraliza).
+    - Filtros de captura (APPLY_NOTCH/APPLY_BANDPASS): ficam desligados de propósito;
+      a cadeia "de verdade" é aplicada na leitura. Não precisa ligar.

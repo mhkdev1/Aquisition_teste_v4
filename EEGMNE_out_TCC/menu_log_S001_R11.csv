@@ -1,0 +1,4 @@
+subj,run,class_req,epoch_global,p_rest,p_left,p_right,decision
+S001,R11,left,0,0.802574,0.126493,0.070933,rest
+S001,R11,left,26,T1,0.258693,0.700643,0.040664,left
+S001,R11,rest,1,T0,0.535179,0.069494,0.395326,rest

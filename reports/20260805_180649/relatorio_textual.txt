@@ -1,0 +1,135 @@
+====================================================================
+RELATÓRIO DE TREINAMENTO — CLASSIFICADOR DE MOTOR IMAGERY (ESQUERDA/DIREITA)
+====================================================================
+Projeto: BCI de Motor Imagery (OpenBCI Cyton + CNN treinada no PhysioNet)
+Data/hora do treino: 05/08/2026 18:06
+Modelo gerado: cnn2d_lr_20260805_180649.pt (cópia canônica: cnn2d_lr.pt)
+
+
+1. OBJETIVO
+--------------------------------------------------------------------
+Treinar uma rede convolucional (CNN 2D) para distinguir duas intenções
+de movimento a partir do EEG: mão ESQUERDA e mão DIREITA. Este modelo é
+de duas classes apenas — a rede devolve somente a probabilidade de
+"esquerda" e de "direita", sem uma classe de "descanso".
+
+
+2. DADOS UTILIZADOS
+--------------------------------------------------------------------
+O treino juntou três fontes de dados, todas passando pela MESMA cadeia
+de pré-processamento (a mesma do TCC): notch 60 Hz, passa-banda 0,5–35 Hz,
+referência média, reamostragem para 128 Hz, janela de 5 s (641 amostras),
+detrend linear e normalização z-score por canal.
+
+  - Base original (PhysioNet/EEGBCI, arquivos EDF): 1800 épocas.
+    Foram usados 20 sujeitos, apenas os eventos de mão esquerda (T1) e
+    direita (T2); o repouso (T0) foi descartado.
+  - Gravações de MOVIMENTO real (OpenBCI, mão esq/dir): 20 janelas.
+  - Gravações de IMAGÉTICA motora (OpenBCI, mão esq/dir imaginada): 30 janelas.
+
+  Total: 1850 amostras, bem equilibradas entre as classes
+  (934 esquerda / 916 direita).
+
+Como as gravações próprias (50 no total) são minoria diante das 1800 do
+PhysioNet, elas foram replicadas 8x no conjunto de treino (oversample),
+para não desaparecerem no meio da base grande. A divisão treino/validação
+(80/20) respeitou classe E origem, de modo que cada grupo — original,
+movimento e imagética — tem representantes na validação e pode ser
+avaliado separadamente. Ficaram 1480 amostras únicas de treino
+(1760 contando as réplicas) e 370 de validação.
+
+
+3. COMO O MODELO FOI TREINADO
+--------------------------------------------------------------------
+O treino não começou do zero: partiu do checkpoint de duas classes mais
+recente (cnn2d_lr.pt), reaproveitando os 20 de 20 tensores da rede — ou
+seja, continuou de onde o modelo anterior parou. A arquitetura é a mesma
+de sempre (StandardCNN2D, três blocos convolucionais).
+
+Foram 20 épocas na CPU, com:
+  - Otimizador Adam (learning rate 1e-3), função de perda com pesos por
+    classe (compensa desequilíbrio).
+  - Data augmentation on-the-fly no treino (ruído, escala e deslocamento
+    temporal), para o modelo generalizar melhor.
+  - O melhor modelo (maior acurácia de validação) foi salvo, não o da
+    última época.
+
+Otimização de tempo: as épocas do PhysioNet (a parte cara de processar)
+ficam em cache em disco. Este re-treino não reprocessou os EDFs — leu o
+cache e foi direto ao treino.
+
+
+4. RESULTADOS
+--------------------------------------------------------------------
+Acurácia de validação UNIFICADA (todos os grupos juntos): 81,1%.
+Melhor época: 17 de 20.
+
+Por grupo (na validação):
+  - Base original (EDF) ...... 81,4%  (360 amostras)
+  - Movimento ................ 50,0%  (4 amostras)
+  - Imagética ................ 83,3%  (6 amostras)
+
+LEITURA HONESTA DESTES NÚMEROS (importante):
+Só os resultados da base original (360 amostras) e o unificado são
+estatisticamente confiáveis. As acurácias de movimento e imagética foram
+calculadas sobre conjuntos minúsculos de validação — apenas 4 e 6
+amostras, respectivamente. Os 50% do movimento equivalem a "cara ou
+coroa" (2 acertos em 4) e não indicam nada sobre a real qualidade do
+modelo nesse grupo. Os 83% da imagética são um sinal encorajador (bate
+com a base grande), mas ainda assim vêm de só 6 amostras e devem ser
+lidos com cautela. Isso é consequência direta de esses dois grupos serem
+pequenos (20 e 30 gravações) diante das 1800 do PhysioNet.
+
+
+5. COMPORTAMENTO DO TREINO (CURVAS)
+--------------------------------------------------------------------
+Como o treino continuou de um modelo já treinado, a acurácia de treino já
+começou alta (86% na 1ª época) e subiu de forma consistente até ~94% na
+última época. A acurácia de validação, por outro lado, oscilou entre 73%
+e 81% e não melhorou de forma clara ao longo das épocas — ficou num
+platô em torno de 80%. O erro (loss) de validação também não caiu de
+forma sustentada, variando entre 0,46 e 0,66.
+
+Essa combinação — treino subindo, validação parada — é um sinal de
+OVERFITTING LEVE: o modelo está aprendendo detalhes específicos do
+treino que não se traduzem em ganho na validação. Não é grave (a diferença
+gira em torno de 11 a 13 pontos), mas mostra que treinar por muito mais
+tempo dificilmente ajudaria. O melhor ponto foi a época 17, e foi esse
+modelo que ficou salvo. A figura curvas_treino.png mostra isso
+visualmente (acurácia e loss, treino vs validação).
+
+
+6. SOBRE O "DESCANSO"
+--------------------------------------------------------------------
+A pedido, este relatório e as inferências trazem apenas as duas classes
+(esquerda e direita). Não há mais uma probabilidade nem uma decisão de
+"descanso" nos resultados do modelo. (No servo físico foi mantido, à
+parte, um comportamento de centralizar quando as duas probabilidades
+ficam muito próximas — mas isso é controle do hardware, não uma saída da
+rede.)
+
+
+7. CONCLUSÃO E PRÓXIMOS PASSOS
+--------------------------------------------------------------------
+O modelo distingue esquerda de direita com ~81% de acurácia numa
+validação sólida (dominada pela base PhysioNet), e a imagética parece
+acompanhar esse desempenho — um resultado promissor. As duas limitações
+principais são:
+
+  1. Poucas gravações próprias. Para medir de verdade quão bem o modelo
+     funciona no SEU EEG (movimento e imagética), são necessárias mais
+     gravações — as 4 e 6 amostras de validação atuais não permitem
+     conclusões firmes. Recomenda-se capturar mais sessões.
+  2. Overfitting leve. Vale experimentar parar o treino mais cedo
+     (em torno da época 7–17) ou reforçar a regularização/augmentation.
+
+
+8. ARQUIVOS GERADOS
+--------------------------------------------------------------------
+  - Este relatório .............. reports/20260805_180649/relatorio_textual.txt
+  - Relatório em tabela (md) ..... reports/20260805_180649/relatorio.md
+  - Curvas de treino (imagem) .... reports/20260805_180649/curvas_treino.png
+  - Inferências da validação ..... reports/20260805_180649/inferencias_val.csv
+  - Modelo treinado (datado) ..... EEGMNE_out_TCC/models/cnn2d_lr_20260805_180649.pt
+  - Cópia p/ inferência .......... EEGMNE_out_TCC/models/cnn2d_lr.pt
+====================================================================
